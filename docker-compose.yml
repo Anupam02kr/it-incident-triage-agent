@@ -1,0 +1,57 @@
+services:
+  mock-service:
+    build: .
+    container_name: triage-mock-service
+    command: ["uvicorn", "mock_services.app:app", "--host", "0.0.0.0", "--port", "8001"]
+    env_file:
+      - .env.example
+    ports:
+      - "8001:8001"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8001/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  backend-api:
+    build: .
+    container_name: triage-backend-api
+    command: >
+      sh -c "python -m app.rag.ingest && uvicorn app.api.main:app --host 0.0.0.0 --port 8000"
+    env_file:
+      - .env.example
+    environment:
+      - MOCK_API_BASE_URL=http://mock-service:8001
+      - CHROMA_PERSIST_DIR=/app/data/chroma_db
+      - RUNBOOK_SOURCE_DIR=/app/data/runbooks
+    volumes:
+      - chroma_data:/app/data/chroma_db
+      - ./data/runbooks:/app/data/runbooks:ro
+    ports:
+      - "8000:8000"
+    depends_on:
+      mock-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  streamlit-ui:
+    build: .
+    container_name: triage-streamlit-ui
+    command: >
+      streamlit run app/ui/streamlit_app.py --server.port=8501 --server.address=0.0.0.0
+    env_file:
+      - .env.example
+    environment:
+      - BACKEND_API_URL=http://backend-api:8000
+    ports:
+      - "8501:8501"
+    depends_on:
+      backend-api:
+        condition: service_healthy
+
+volumes:
+  chroma_data:
